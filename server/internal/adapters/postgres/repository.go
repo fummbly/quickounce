@@ -2,14 +2,16 @@
 package postgres
 
 import (
-	"fmt"
-	"log"
+	"errors"
 
 	"github.com/fummbly/quickounce/internal/domain"
-	"github.com/fummbly/quickounce/internal/errors"
 	"github.com/google/uuid"
-	"github.com/jinzhu/gorm"
-	_ "github.com/jinzhu/gorm/dialects/postgres"
+	"gorm.io/gorm"
+)
+
+var (
+	ErrDatabaseNil = errors.New("database is nill")
+	ErrNoRecord    = errors.New("record not found")
 )
 
 type PostgresRepository struct {
@@ -24,36 +26,84 @@ type PostgresDBCreds struct {
 	DBName   string
 }
 
-func NewPostgresRepository(creds *PostgresDBCreds) *PostgresRepository {
-	conn := fmt.Sprintf("host=%s port=%s user=%s dbname=%s password=%s sslmode=disable",
-		creds.Host,
-		creds.Port,
-		creds.User,
-		creds.DBName,
-		creds.Password,
-	)
-
-	db, err := gorm.Open("postgres", conn)
-	if err != nil {
-		panic(err)
-	}
-
+func NewPostgresRepository(db *gorm.DB) domain.UserRepository {
 	db.AutoMigrate(&domain.User{})
-
 	return &PostgresRepository{
 		db: db,
 	}
 }
 
-func (p *PostgresRepository) CreateUser(user domain.User) error {
-	if user.Username == "" || user.Email == "" || user.HashedPassword == "" || user.ID == uuid.Nil {
-		return errors.ErrInvalidUserCredentials
+func (pr *PostgresRepository) Save(user *domain.User) error {
+	if pr.db == nil {
+		return ErrDatabaseNil
+	}
+	result := pr.db.Create(&user)
+
+	if result.Error != nil {
+		if errors.Is(result.Error, gorm.ErrDuplicatedKey) {
+			return domain.ErrDataNotUnique
+		}
+
+		return result.Error
+
 	}
 
-	req := p.db.Create(&user)
-	if req.RowsAffected == 0 {
-		log.Fatalf("Failed to create user: %v", req.Error)
-		return errors.ErrFailedToCreateUser
+	if result.RowsAffected != 1 {
+		return domain.ErrFailedToCreateUser
+	}
+
+	return nil
+}
+
+func (pr *PostgresRepository) Find(id uuid.UUID) (*domain.User, error) {
+	if pr.db == nil {
+		return &domain.User{}, ErrDatabaseNil
+	}
+
+	user := domain.User{}
+
+	result := pr.db.First(&user, id)
+
+	if result.Error != nil {
+		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+			return &domain.User{}, ErrNoRecord
+		}
+
+		return &domain.User{}, result.Error
+	}
+
+	return &user, nil
+}
+
+func (pr *PostgresRepository) FindAll() ([]*domain.User, error) {
+	if pr.db == nil {
+		return []*domain.User{}, ErrDatabaseNil
+	}
+
+	users := []*domain.User{}
+
+	result := pr.db.Find(&users)
+
+	if result.Error != nil {
+		return []*domain.User{}, result.Error
+	}
+
+	return users, nil
+}
+
+func (pr *PostgresRepository) Remove(id uuid.UUID) error {
+	if pr.db == nil {
+		return ErrDatabaseNil
+	}
+
+	result := pr.db.Delete(&domain.User{}, id)
+
+	if result.Error != nil {
+		if errors.Is(result.Error, gorm.ErrRecordNotFound) {
+			return ErrNoRecord
+		}
+
+		return result.Error
 	}
 
 	return nil

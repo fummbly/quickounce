@@ -20,7 +20,6 @@ type Comment struct {
 }
 
 func (cfg *apiConfig) handlerCommentCreate(w http.ResponseWriter, r *http.Request) {
-
 	type parameter struct {
 		PostID  string `json:"post_id"`
 		Comment string `json:"comment"`
